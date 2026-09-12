@@ -37,7 +37,7 @@ class Status(models.TextChoices):
 class Label(models.Model):
     name = models.CharField(unique=True, max_length=70)
     slug = models.SlugField(unique=True, max_length=100)
-    created_at = models.DateTimeField(auto_now_add=True)
+    created_at = models.DateTimeField(autlo_now_add=True)
 
     class Meta:
         db_table = "label"
