@@ -1,6 +1,7 @@
 from django.urls import path
-from .views import project_list
+from .views import ProjectListView, ProjectDetailView
 
 urlpatterns = [
-    path("projects/", project_list),
+    path("projects/", ProjectListView.as_view()),
+    path("projects/<slug:slug>/", ProjectDetailView.as_view()),
 ]

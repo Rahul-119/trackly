@@ -37,7 +37,7 @@ class Status(models.TextChoices):
 class Label(models.Model):
     name = models.CharField(unique=True, max_length=70)
     slug = models.SlugField(unique=True, max_length=100)
-    created_at = models.DateTimeField(autlo_now_add=True)
+    created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
         db_table = "label"
@@ -75,8 +75,8 @@ class Issue(models.Model):
     )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
-
     labels = models.ManyToManyField(Label, through="IssueLabel", blank=True)
+
     class Meta:
         db_table = "issue"
         
@@ -111,3 +111,8 @@ class IssueLabel(models.Model):
                 name="unique_label_issue"
             )
         ]
+
+class ProjectSlug(models.Model):
+    project = models.ForeignKey(Project, on_delete=models.CASCADE, related_name="slug_history")
+    slug = models.SlugField(max_length=60, unique=True)
+    created_at = models.DateTimeField(auto_now_add=True)
