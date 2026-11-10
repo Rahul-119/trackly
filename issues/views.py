@@ -1,3 +1,5 @@
+from django.contrib.auth import get_user_model
+from django.shortcuts import get_object_or_404
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.generics import ListCreateAPIView, RetrieveUpdateDestroyAPIView
@@ -5,13 +7,14 @@ from rest_framework.response import Response
 from rest_framework import serializers
 
 from issues.models import Project, ProjectSlug
-from issues.serializers import ProjectSerializer
+from issues.serializers import ProjectMemberSerializer, ProjectSerializer
 from issues.permissions import IsProjectMember, IsProjectOwner
+from issues.utils import get_project_by_slug
 
 from django.db import transaction
-from django.http import Http404
 
 # Create your views here.
+
 
 class ProjectListView(ListCreateAPIView):
     queryset = Project.objects.all()
@@ -25,6 +28,7 @@ class ProjectListView(ListCreateAPIView):
         ProjectSlug.objects.create(project=project, slug=project.slug)
 
         project.members.add(self.request.user)
+
 
 class ProjectDetailView(RetrieveUpdateDestroyAPIView):
     queryset = Project.objects.all()
@@ -42,8 +46,10 @@ class ProjectDetailView(RetrieveUpdateDestroyAPIView):
     def destroy(self, request, *args, **kwargs):
         instance = self.get_object()
         self.perform_destroy(instance)
-    
-        return Response({"message": "Project deleted successfully"}, status=status.HTTP_200_OK)
+
+        return Response(
+            {"message": "Project deleted successfully"}, status=status.HTTP_200_OK
+        )
 
     @transaction.atomic
     def perform_update(self, serializer):
@@ -54,11 +60,11 @@ class ProjectDetailView(RetrieveUpdateDestroyAPIView):
 
         if new_slug != old_slug:
             slug_exists = ProjectSlug.objects.filter(slug=new_slug).exists()
-            
+
             if slug_exists:
-                raise serializers.ValidationError({
-                    "slug": ["This slug has already been used."]
-                })
+                raise serializers.ValidationError(
+                    {"slug": ["This slug has already been used."]}
+                )
 
         project = serializer.save()
 
@@ -67,17 +73,61 @@ class ProjectDetailView(RetrieveUpdateDestroyAPIView):
 
     def get_object(self, *args, **kwargs):
         slug = self.kwargs["slug"]
-        project = Project.objects.filter(slug=slug).first()
-
-        if project is None:
-            slug_record = ProjectSlug.objects.filter(slug=slug).first()
-
-            if slug_record:
-                project = slug_record.project
-
-        if project is None:
-            raise Http404
+        project = get_project_by_slug(slug)
 
         self.check_object_permissions(self.request, project)
 
         return project
+
+
+class ProjectMemberListView(ListCreateAPIView):
+    serializer_class = ProjectMemberSerializer
+
+    def get_permissions(self):
+        if self.request.method == "POST":
+            permission_classes = [IsAuthenticated, IsProjectOwner]
+        else:
+            permission_classes = [IsAuthenticated, IsProjectMember]
+
+        return [permission() for permission in permission_classes]
+
+    def get_project(self):
+        project = get_project_by_slug(self.kwargs["slug"])
+
+        self.check_object_permissions(self.request, project)
+
+        return project
+
+    def get_queryset(self):
+        project = self.get_project()
+
+        self.check_object_permissions(self.request, project)
+
+        return project.members.all()
+
+    def create(self, request, *args, **kwargs):
+        project = self.get_project()
+
+        user_id = request.data.get("user_id")
+
+        if not user_id:
+            return Response(
+                {"error": "user_id is required"}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+        User = get_user_model()
+
+        user = get_object_or_404(User, id=user_id)
+
+        if project.members.filter(id=user_id).exists():
+            return Response(
+                {"error": "User is already a project member"},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        
+        project.members.add(user)
+
+        return Response(
+            {"message": "User added to project successfully"},
+            status=status.HTTP_201_CREATED,
+        )

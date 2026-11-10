@@ -1,6 +1,6 @@
 from rest_framework import serializers
 from issues.models import Project
-
+from django.contrib.auth import get_user_model
 class ProjectSerializer(serializers.ModelSerializer):
     def to_internal_value(self, data):
         forbidden_fields = ["owner", "created_by"]
@@ -19,3 +19,10 @@ class ProjectSerializer(serializers.ModelSerializer):
         model = Project
         fields = ["public_id", "name", "description", "slug", "owner", "created_by", "created_at", "updated_at"]
         read_only_fields = ["public_id", "created_at", "updated_at", "owner", "created_by"]
+
+User = get_user_model()
+class ProjectMemberSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = User
+        fields = ["id", "username", "email"] 
+
