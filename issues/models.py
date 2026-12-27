@@ -52,6 +52,12 @@ class Label(models.Model):
     name = models.CharField(unique=True, max_length=70)
     slug = models.SlugField(unique=True, max_length=100)
     created_at = models.DateTimeField(auto_now_add=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        related_name="labels",
+    )
 
     class Meta:
         db_table = "label"
@@ -105,8 +111,12 @@ class Comment(models.Model):
 
 
 class IssueLabel(models.Model):
-    label = models.ForeignKey(Label, on_delete=models.CASCADE)
-    issue = models.ForeignKey(Issue, on_delete=models.CASCADE)
+    label = models.ForeignKey(
+        Label, on_delete=models.CASCADE, related_name="issue_labels"
+    )
+    issue = models.ForeignKey(
+        Issue, on_delete=models.CASCADE, related_name="issue_labels"
+    )
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

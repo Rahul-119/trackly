@@ -1,5 +1,5 @@
 from rest_framework import serializers
-from issues.models import Issue, Project
+from issues.models import Issue, IssueLabel, Label, Project
 from django.contrib.auth import get_user_model
 
 
@@ -71,9 +71,9 @@ class IssueSerializer(serializers.ModelSerializer):
             "project",
         ]
 
-    def validate_assignee(self, attrs):
+    def validate_assignee(self, value):
 
-        assignee = attrs.get("assignee")
+        assignee = value
 
         project = (
             self.instance.project
@@ -82,9 +82,34 @@ class IssueSerializer(serializers.ModelSerializer):
         )
 
         if assignee and project:
-            if not project.memebers.filter(id=assignee.id).exists():
+            if not project.members.filter(id=assignee.id).exists():
                 raise serializers.ValidationError(
                     {"assignee": "Assignee must be a member of this project."}
                 )
 
-        return attrs
+        return value
+
+class LabelSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Label
+        fields = '__all__'
+        read_only_fields = ['created_at', 'created_by']
+
+    def validate_slug(self, value):
+        queryset = Label.objects.filter(slug=value)
+
+        if self.instance:
+            queryset = queryset.exclude(pk=self.instance.pk)
+
+        if queryset.exists():
+            raise serializers.ValidationError(
+                "This label already exists."
+            )
+
+        return value
+
+class IssueLabelSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = IssueLabel
+        fields = ['label', 'issue', 'created_at']
+        read_only_fields = ['label', 'issue', 'created_at']

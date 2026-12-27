@@ -1,34 +1,52 @@
+from typing import Any
+
 from django.contrib.auth import get_user_model
 from django.shortcuts import get_object_or_404
 from django.db import transaction
 
 from rest_framework import status
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import SAFE_METHODS, IsAuthenticated
 from rest_framework.generics import (
     ListCreateAPIView,
     RetrieveUpdateDestroyAPIView,
     DestroyAPIView,
 )
+from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework import serializers
 from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
+from rest_framework.filters import SearchFilter, OrderingFilter
 
-from issues.models import Issue, Project, ProjectSlug
+from issues.filters import IssueFilter
+from issues.models import Issue, Label, Project, ProjectSlug, IssueLabel
 from issues.serializers import (
+    IssueLabelSerializer,
     IssueSerializer,
+    LabelSerializer,
     ProjectMemberSerializer,
     ProjectSerializer,
 )
-from issues.permissions import IsProjectMember, IsProjectOwner, IssuePermission
+from issues.permissions import (
+    IsLabelCreatorOrAdmin,
+    IsProjectMember,
+    IsProjectOwner,
+    IsReporterOrAssignee,
+    IssueLabelPermission,
+    IssuePermission,
+)
 from issues.utils import get_project_by_slug
+
+from django_filters.rest_framework import DjangoFilterBackend
 
 # Create your views here.
 
 
 class ProjectListView(ListCreateAPIView):
-    queryset = Project.objects.all()
     serializer_class = ProjectSerializer
     permission_classes = [IsAuthenticated]
+
+    def get_queryset(self):
+        return Project.objects.filter(members=self.request.user)
 
     @transaction.atomic
     def perform_create(self, serializer):
@@ -45,7 +63,7 @@ class ProjectDetailView(RetrieveUpdateDestroyAPIView):
     lookup_field = "slug"
 
     def get_permissions(self):
-        if self.request.method in ["GET", "HEAD", "OPTIONS"]:
+        if self.request.method in SAFE_METHODS:
             permission_classes = [IsAuthenticated, IsProjectMember]
         else:
             permission_classes = [IsAuthenticated, IsProjectOwner]
@@ -81,7 +99,7 @@ class ProjectDetailView(RetrieveUpdateDestroyAPIView):
             ProjectSlug.objects.create(project=project, slug=new_slug)
 
     def get_object(self, *args, **kwargs):
-        slug = self.kwargs["slug"]
+        slug = self.kwargs["project_slug"]
         project = get_project_by_slug(slug)
 
         self.check_object_permissions(self.request, project)
@@ -101,7 +119,7 @@ class ProjectMemberListView(ListCreateAPIView):
         return [permission() for permission in permission_classes]
 
     def get_project(self):
-        project = get_project_by_slug(self.kwargs["slug"])
+        project = get_project_by_slug(self.kwargs["project_slug"])
 
         self.check_object_permissions(self.request, project)
 
@@ -109,8 +127,6 @@ class ProjectMemberListView(ListCreateAPIView):
 
     def get_queryset(self):
         project = self.get_project()
-
-        self.check_object_permissions(self.request, project)
 
         return project.members.all()
 
@@ -149,7 +165,7 @@ class ProjectMemberDeleteView(DestroyAPIView):
     permission_classes = [IsAuthenticated, IsProjectOwner]
 
     def destroy(self, request, *args, **kwargs):
-        project = get_project_by_slug(self.kwargs["slug"])
+        project = get_project_by_slug(self.kwargs["project_slug"])
 
         user_id = self.kwargs["user_id"]
 
@@ -177,9 +193,13 @@ class ProjectMemberDeleteView(DestroyAPIView):
 class IssueListCreateView(ListCreateAPIView):
     serializer_class = IssueSerializer
     permission_classes = [IsAuthenticated]
+    filter_backends = [DjangoFilterBackend, SearchFilter, OrderingFilter]
+    search_fields = ["name"]
+    ordering_fields = ["created_at"]
+    filterset_class = IssueFilter
 
     def get_project(self):
-        return get_project_by_slug(slug=self.kwargs["slug"])
+        return get_project_by_slug(slug=self.kwargs["project_slug"])
 
     def get_queryset(self):
         project = self.get_project()
@@ -189,7 +209,7 @@ class IssueListCreateView(ListCreateAPIView):
                 "You must be a member of this project to see issues."
             )
 
-        return Issue.objects.filter(project=project)
+        return Issue.objects.filter(project=project, is_deleted=False)
 
     def perform_create(self, serializer):
         project = self.get_project()
@@ -206,10 +226,96 @@ class IssueListCreateView(ListCreateAPIView):
 class IssueDetailView(RetrieveUpdateDestroyAPIView):
     serializer_class = IssueSerializer
     permission_classes = [IsAuthenticated, IssuePermission]
+    lookup_field = "public_id"
 
     def get_queryset(self):
-        return Issue.objects.filter(project__slug=self.kwargs["slug"], is_deleted=False)
+        project = get_project_by_slug(self.kwargs["project_slug"])
+        return Issue.objects.filter(project=project, is_deleted=False)
 
     def perform_destroy(self, instance):
         instance.is_deleted = True
         instance.save(update_fields=["is_deleted"])
+
+
+class LabelListCreateView(ListCreateAPIView):
+    queryset = Label.objects.all()
+    serializer_class = LabelSerializer
+    permission_classes = [IsAuthenticated]
+
+    def perform_create(self, serializer):
+        serializer.save(created_by=self.request.user)
+
+
+class LabelDetailView(RetrieveUpdateDestroyAPIView):
+    queryset = Label.objects.all()
+    serializer_class = LabelSerializer
+    permission_classes = [IsAuthenticated]
+    lookup_field = "slug"
+    lookup_url_kwarg = "label_slug"
+
+    def get_permissions(self):
+        permission_classes = super().get_permissions()
+
+        if self.request.method in ["PUT", "PATCH", "DELETE"]:
+            permission_classes = [IsAuthenticated(), IsLabelCreatorOrAdmin()]
+
+        return permission_classes
+
+
+class IssueLabelListCreateView(ListCreateAPIView):
+    request: Request
+    serializer_class = IssueLabelSerializer
+    permission_classes = [IsAuthenticated, IssueLabelPermission]
+
+    def get_queryset(self):
+        project = get_project_by_slug(self.kwargs["project_slug"])
+
+        issue = get_object_or_404(
+            Issue,
+            public_id=self.kwargs["public_id"],
+            project=project,
+            is_deleted=False,
+        )
+
+        self.check_object_permissions(self.request, issue)
+
+        return IssueLabel.objects.filter(issue=issue)
+
+    def perform_create(self, serializer):
+        project = get_project_by_slug(self.kwargs["project_slug"])
+
+        issue = get_object_or_404(
+            Issue, public_id=self.kwargs["public_id"], project=project, is_deleted=False
+        )
+
+        self.check_object_permissions(self.request, issue)
+
+        data: Any = self.request.data
+
+        label_slug = data.get("label_slug")
+
+        if not label_slug:
+            raise ValidationError({"label_slug": "This field is required."})
+
+        label = get_object_or_404(Label, slug=label_slug)
+
+        if IssueLabel.objects.filter(issue=issue, label=label).exists():
+            raise ValidationError("This label is already assigned to this issue.")
+
+        serializer.save(label=label, issue=issue)
+
+
+class IssueLabelDestroyView(DestroyAPIView):
+    permission_classes = [IsAuthenticated, IssueLabelPermission]
+    lookup_field = "label__slug"
+    lookup_url_kwarg = "label_slug"
+
+    def get_queryset(self):
+        project = get_project_by_slug(self.kwargs["project_slug"])
+
+        return IssueLabel.objects.filter(
+            label__slug=self.kwargs["label_slug"],
+            issue__public_id=self.kwargs["public_id"],
+            issue__project=project,
+            issue__is_deleted=False,
+        ).select_related("issue", "label")
